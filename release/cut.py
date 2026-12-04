@@ -148,19 +148,19 @@ def preflight(key_path, version_text, allow_dirty=False, need_credentials=True,
         fatal=need_credentials))
 
     try:
-        major, first = build_mod.parse_version_file(version_text)
-        detail = 'major {} from counter {}'.format(major, first)
+        major, minor, first = build_mod.parse_version_file(version_text)
+        detail = 'series {}.{} from counter {}'.format(major, minor, first)
         try:
             remote = build_mod.remote_release_tags(run=run)
             nxt = build_mod.next_build(remote, arch)
             detail += ' -> next release is {}'.format(
-                build_mod.release_version(major, first, nxt))
+                build_mod.release_version(major, minor, first, nxt))
         except build_mod.BuildError as exc:
             detail += ' -> {}'.format(exc)
         checks.append(Check('release/VERSION', True, detail))
     except build_mod.BuildError as exc:
         checks.append(Check('release/VERSION', False, str(exc).splitlines()[0],
-                            'write "<major> <first-counter>", e.g. "1 4"'))
+                            'write "<major> <minor> <first-counter>", e.g. "2 0 63"'))
 
     head = _git(['rev-parse', 'HEAD'], run)
     checks.append(Check(
@@ -618,9 +618,9 @@ def main(argv=None):
         # falling back to the old one. Uncommitted state here would mean the
         # following cut silently reverted to 1.x.
         with open(args.version_file, 'w') as handle:
-            handle.write('{} {}\n'.format(args.major, document['counter']))
+            handle.write('{} 0 {}\n'.format(args.major, document['counter']))
         sys.stderr.write(
-            '\n{} now reads "{} {}" - commit it, or the next release falls '
+            '\n{} now reads "{} 0 {}" - commit it, or the next release falls '
             'back to the previous series.\n'.format(
                 args.version_file, args.major, document['counter']))
 

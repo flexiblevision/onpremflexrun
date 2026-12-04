@@ -63,7 +63,7 @@ class TestCheckSignable:
 
     def test_a_prepared_manifest_passes(self):
         parsed = s.check_signable(signable())
-        assert parsed['release'] == '1.0'
+        assert parsed['release'] == '1.0.0'
 
     def test_accepts_text_as_well_as_bytes(self):
         assert s.check_signable(signable().decode('utf-8'))['counter'] == 1
@@ -229,7 +229,7 @@ class TestSign:
 
         s.sign(signable(), 'm.json', 'key.pem', confirm=confirm,
                signer=Spy())
-        assert seen['release'] == '1.0'
+        assert seen['release'] == '1.0.0'
 
     def test_the_key_reference_is_passed_through_untouched(self):
         """A pkcs11 URI for a hardware token must not be mangled into a path."""

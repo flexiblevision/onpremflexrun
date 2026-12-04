@@ -145,7 +145,7 @@ class TestPreflight:
 
     def test_the_version_and_the_next_release_are_shown(self):
         detail = named(checks(version_text='2 14\n'), 'release/VERSION').detail
-        assert 'major 2 from counter 14' in detail
+        assert 'series 2.0 from counter 14' in detail
 
     def test_an_unresolvable_head_is_fatal(self):
         assert not named(checks(run=git_stub(fail=True)), 'git HEAD').ok
@@ -257,7 +257,7 @@ class TestCut:
             existing_tags=[], head=HEAD, reserve=FAKE_RESERVE)
         assert signature == b'SIG\n'
         document = json.loads(signable.decode('utf-8'))
-        assert document['release'] == '1.0'
+        assert document['release'] == '1.0.0'
         assert not m.notes_shortfall(document)
 
     def test_it_writes_the_artifacts(self, tmp_path):

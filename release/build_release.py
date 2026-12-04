@@ -3,11 +3,11 @@
 Everything the release is stamped with is derived, so cutting a release takes no
 decisions at the moment it happens:
 
-  version   MAJOR.MINOR, e.g. 1.0 ... 1.9. The major and the counter that
-            starts the series are checked in (release/VERSION); the minor is
-            counter - first, so it increments once per release and cannot be
-            forgotten or reused. Past .9 the tool refuses and asks for a new
-            major series, because 1.10 sorts below 1.9 everywhere.
+  version   MAJOR.MINOR.PATCH, e.g. 2.0.7. The major, the minor and the
+            counter that starts the series are checked in (release/VERSION);
+            the patch is counter - first, so it increments once per release and
+            cannot be forgotten or reused. Past MAX_PATCH the tool refuses and
+            asks for a new minor series.
   counter   the per-arch monotonic integer, one more than the highest release
             tag. This is what a device compares - the version string is for
             people.
@@ -47,19 +47,16 @@ from . import registry as registry_mod
 # because an x86 release consumed a number it will never see.
 RELEASE_TAG_RE = re.compile(r'^release/([a-z0-9]+)/(\d+)$')
 REMOTE_TAG_RE = re.compile(r'^[0-9a-f]{40}\s+refs/tags/(release/[a-z0-9]+/\d+)$')
-# "<major> <first-counter>": the major series, and the counter whose release is
-# .0 in it. The minor is then counter - first, so it increments once per release
-# without anyone editing a file per cut.
-#
-# Two numbers rather than one because the counter must stay monotonic for
-# anti-rollback and cannot restart at 0 for a new major series. Moving to 2.0 is
-# writing "2 <the next counter>".
-VERSION_RE = re.compile(r'^(\d+)\s+(\d+)$')
-# Ten was too few once beta and stable share one counter: three beta
-# iterations before each stable release exhausts a series in a handful of
-# releases, and you end up starting 2.0 for reasons unrelated to the software.
-# Two digits is enough that the series ends when someone decides it should.
-MAX_MINOR = 99
+# "<major> <minor> <first-counter>": the series, and the counter whose release
+# is .0 in it. The patch is counter - first, so it increments once per release
+# without anyone editing a file per cut. The counter must stay monotonic for
+# anti-rollback, so a new series names where it starts rather than resetting it:
+# moving to 2.1.0 is writing "2 1 <the next counter>". The older two-number
+# "<major> <first-counter>" form still reads, as minor 0.
+VERSION_RE = re.compile(r'^(\d+)\s+(?:(\d+)\s+)?(\d+)$')
+# Beta and stable share one counter, so a series has to survive several beta
+# iterations per stable release.
+MAX_PATCH = 99
 
 DEFAULT_REMOTE = 'origin'
 
@@ -73,15 +70,15 @@ class BuildError(Exception):
 # --- derivations (pure, so they are testable without git or a network) -------
 
 def parse_version_file(text):
-    """'1 4' -> (1, 4): major series 1, whose .0 release is counter 4."""
+    """'2 0 63' -> (2, 0, 63): series 2.0, whose .0 release is counter 63."""
     stripped = (text or '').strip()
     match = VERSION_RE.match(stripped)
     if not match:
         raise BuildError(
-            'expected "<major> <first-counter>" in the version file, got {!r}. '
-            'The old MAJOR.MINOR form is gone: the minor is now derived from '
-            'the counter so it cannot be forgotten or reused.'.format(stripped))
-    return int(match.group(1)), int(match.group(2))
+            'expected "<major> <minor> <first-counter>" in the version file, '
+            'got {!r}. The patch is derived from the counter so it cannot be '
+            'forgotten or reused.'.format(stripped))
+    return int(match.group(1)), int(match.group(2) or 0), int(match.group(3))
 
 
 def next_build(existing_tags, arch):
@@ -101,24 +98,24 @@ def next_build(existing_tags, arch):
     return highest + 1
 
 
-def release_version(major, first_counter, build):
-    """'1.0', '1.1' ... '1.99'. Refuses to go past MAX_MINOR.
+def release_version(major, minor, first_counter, build):
+    """'2.0.0', '2.0.1' ... '2.0.99'. Refuses to go past MAX_PATCH.
 
-    Past MAX_MINOR the next release is a new major series, which is a decision
-    to make rather than a number to roll over.
+    Past MAX_PATCH the next release is a new series, which is a decision to
+    make rather than a number to roll over.
     """
-    minor = build - first_counter
-    if minor < 0:
+    patch = build - first_counter
+    if patch < 0:
         raise BuildError(
-            'counter {} is below the first counter {} of major series {} - '
+            'counter {} is below the first counter {} of series {}.{} - '
             'the version file names a series that has not started yet'
-            .format(build, first_counter, major))
-    if minor > MAX_MINOR:
+            .format(build, first_counter, major, minor))
+    if patch > MAX_PATCH:
         raise BuildError(
-            'major series {} is exhausted: counter {} would be {}.{}. Start the '
-            'next series by writing "{} {}" to release/VERSION.'
-            .format(major, build, major, minor, major + 1, build))
-    return '{}.{}'.format(major, minor)
+            'series {}.{} is exhausted: counter {} would be {}.{}.{}. Start the '
+            'next series by writing "{} {} {}" to release/VERSION.'
+            .format(major, minor, build, major, minor, patch, major, minor + 1, build))
+    return '{}.{}.{}'.format(major, minor, patch)
 
 
 def git_release_tags(run=None):
@@ -280,14 +277,14 @@ def components_from_stable(fetch, components=manifest_mod.FOUNDATIONAL, arch='x8
 def build(version_text, existing_tags, flexrun_commit, tags, resolver, now,
           arch='x86', features=None, valid_days=DEFAULT_VALID_DAYS, notes=None,
           major_override=None):
-    """major_override starts a new series at this release: it becomes <N>.0.
+    """major_override starts a new series at this release: it becomes <N>.0.0.
 
     Decided here, at the cut, because the version string is inside the bytes
     that get signed. Renaming a release at promote time would mean re-signing
     it, and then the thing shipped to stable would not be the thing tested on
     beta - which is the property promoting exists to preserve.
     """
-    major, first = parse_version_file(version_text)
+    major, minor, first = parse_version_file(version_text)
     build_no = next_build(existing_tags, arch)
 
     if major_override is not None:
@@ -295,9 +292,9 @@ def build(version_text, existing_tags, flexrun_commit, tags, resolver, now,
             raise BuildError(
                 'major {} is not ahead of the current series {} - a major jump '
                 'goes forwards'.format(major_override, major))
-        major, first = major_override, build_no
+        major, minor, first = major_override, 0, build_no
 
-    version = release_version(major, first, build_no)
+    version = release_version(major, minor, first, build_no)
 
     document = manifest_mod.build_manifest(
         release=version,

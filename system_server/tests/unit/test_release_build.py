@@ -27,19 +27,25 @@ def all_tags(version='1.9.2'):
 
 
 class TestParseVersionFile:
-    """"<major> <first-counter>": the major series, and the counter whose
-    release is .0 in it. Two numbers because the counter must stay monotonic
-    for anti-rollback and cannot restart at 0 for a new series."""
+    """"<major> <minor> <first-counter>": the series, and the counter whose
+    release is .0 in it. The counter must stay monotonic for anti-rollback and
+    cannot restart at 0 for a new series."""
 
     @pytest.mark.parametrize('text,expected', [
-        ('1 1', (1, 1)), ('1 4\n', (1, 4)), ('  2 14  \n', (2, 14)),
-        ('10 250', (10, 250)), ('0 1', (0, 1)),
+        ('2 0 63', (2, 0, 63)), ('1 3 4\n', (1, 3, 4)), ('  2 1 14  \n', (2, 1, 14)),
+        ('0 0 1', (0, 0, 1)),
     ])
-    def test_accepts_major_and_first_counter(self, text, expected):
+    def test_accepts_major_minor_and_first_counter(self, text, expected):
+        assert b.parse_version_file(text) == expected
+
+    @pytest.mark.parametrize('text,expected', [
+        ('1 1', (1, 0, 1)), ('2 63\n', (2, 0, 63)), ('10 250', (10, 0, 250)),
+    ])
+    def test_the_two_number_form_reads_as_minor_zero(self, text, expected):
         assert b.parse_version_file(text) == expected
 
     @pytest.mark.parametrize('bad', [
-        '1.9', '1.9.3', 'v1.9', '1', '', None, 'abc', '1,9', 'latest', '1 4 5',
+        '1.9', '1.9.3', 'v1.9', '1', '', None, 'abc', '1,9', 'latest', '1 4 5 6', '1.0 63',
     ])
     def test_refuses_anything_else(self, bad):
         """'1.9' is refused deliberately - it was the previous valid form, and
@@ -84,41 +90,41 @@ class TestNextBuild:
 
 
 class TestReleaseVersion:
-    """MAJOR.MINOR, minor derived from the counter so it cannot be forgotten
-    or reused. Two digits, not three: the counter is what a device compares,
-    and the version string is for people."""
+    """MAJOR.MINOR.PATCH, patch derived from the counter so it cannot be
+    forgotten or reused. The counter is what a device compares; the version
+    string is for people."""
 
     def test_the_first_counter_of_a_series_is_dot_zero(self):
-        assert b.release_version(1, 4, 4) == '1.0'
+        assert b.release_version(1, 0, 4, 4) == '1.0.0'
 
     def test_the_minor_increments_once_per_release(self):
-        assert [b.release_version(1, 4, c) for c in (4, 5, 6)] == \
-            ['1.0', '1.1', '1.2']
+        assert [b.release_version(1, 0, 4, c) for c in (4, 5, 6)] == \
+            ['1.0.0', '1.0.1', '1.0.2']
 
     def test_double_digit_minors_are_fine(self):
         """Beta and stable share one counter, so a series has to survive
         several beta iterations per stable release."""
-        assert b.release_version(1, 4, 14) == '1.10'
+        assert b.release_version(1, 0, 4, 14) == '1.0.10'
 
     def test_past_the_ceiling_it_refuses_and_says_what_to_write(self):
         """The next release is a new major series - a decision rather than a
         carry - and the error names the exact line to write."""
         with pytest.raises(b.BuildError, match='exhausted'):
-            b.release_version(1, 4, 104)
+            b.release_version(1, 0, 4, 104)
         try:
-            b.release_version(1, 4, 104)
+            b.release_version(1, 0, 4, 104)
         except b.BuildError as exc:
-            assert '"2 104"' in str(exc)
+            assert '"1 1 104"' in str(exc)
 
     def test_a_new_series_starts_at_zero_without_resetting_the_counter(self):
         """The counter keeps climbing across a major bump - it has to, or a
         device would refuse the new release as a rollback."""
-        assert b.release_version(2, 14, 14) == '2.0'
-        assert b.release_version(2, 14, 15) == '2.1'
+        assert b.release_version(2, 0, 14, 14) == '2.0.0'
+        assert b.release_version(2, 0, 14, 15) == '2.0.1'
 
     def test_a_counter_below_the_series_start_is_refused(self):
         with pytest.raises(b.BuildError, match='below the first counter'):
-            b.release_version(2, 14, 13)
+            b.release_version(2, 0, 14, 13)
 
 
 class TestComponentsFromFile:
@@ -191,14 +197,14 @@ class TestBuild:
         doc, build_no = b.build('1 44', ['release/x86/47'], COMMIT, all_tags(),
                                 resolver, NOW)
         assert build_no == 48
-        assert doc['release'] == '1.4'
+        assert doc['release'] == '1.0.4'
         assert doc['counter'] == 48
 
     def test_first_release_is_counter_one(self):
         doc, build_no = b.build('1 1', [], COMMIT, all_tags(), resolver, NOW)
         assert build_no == 1
         assert doc['counter'] == 1
-        assert doc['release'] == '1.0'
+        assert doc['release'] == '1.0.0'
 
     def test_pins_the_flexrun_commit(self):
         doc, _ = b.build('1 1', [], COMMIT, all_tags(), resolver, NOW)
@@ -394,7 +400,7 @@ class TestMajorJump:
     def test_it_starts_the_new_series_at_zero(self):
         doc, n = b.build('1 4', ['release/x86/9'], COMMIT, all_tags(),
                          resolver, NOW, major_override=2)
-        assert doc['release'] == '2.0'
+        assert doc['release'] == '2.0.0'
         assert n == 10
 
     def test_the_counter_keeps_climbing_across_the_jump(self):
@@ -407,7 +413,7 @@ class TestMajorJump:
     def test_without_the_override_the_series_continues(self):
         doc, _ = b.build('1 4', ['release/x86/9'], COMMIT, all_tags(),
                          resolver, NOW)
-        assert doc['release'] == '1.6'
+        assert doc['release'] == '1.0.6'
 
     def test_jumping_backwards_is_refused(self):
         """'2 -> 1' would produce release strings that go backwards while the
@@ -422,19 +428,19 @@ class TestMajorJump:
                     major_override=2)
 
     def test_a_later_release_continues_the_new_series(self):
-        """After the jump, VERSION is rewritten to "2 <counter>", so the next
-        release is 2.1 rather than falling back to 1.x."""
+        """After the jump, VERSION is rewritten to "2 0 <counter>", so the next
+        release is 2.0.1 rather than falling back to 1.x."""
         doc, _ = b.build('2 10', ['release/x86/10'], COMMIT, all_tags(),
                          resolver, NOW)
-        assert doc['release'] == '2.1'
+        assert doc['release'] == '2.0.1'
 
 
-class TestMinorCeiling:
+class TestPatchCeiling:
 
     def test_the_series_runs_to_ninety_nine(self):
-        assert b.MAX_MINOR == 99
-        assert b.release_version(1, 4, 103) == '1.99'
+        assert b.MAX_PATCH == 99
+        assert b.release_version(1, 0, 4, 103) == '1.0.99'
 
     def test_past_the_ceiling_it_asks_for_a_new_series(self):
         with pytest.raises(b.BuildError, match='exhausted'):
-            b.release_version(1, 4, 104)
+            b.release_version(1, 0, 4, 104)
