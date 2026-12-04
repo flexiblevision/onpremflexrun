@@ -85,8 +85,12 @@ jobs:
           echo "mongo never became ready" >&2
           exit 1
 
+      # Unbuffered so a cancelled run still shows the test it stopped on.
       - name: Run tests
-        run: python -m pytest system_server/tests
+        timeout-minutes: 12
+        env:
+          PYTHONUNBUFFERED: '1'
+        run: python -m pytest system_server/tests --durations=15
 
       # Written at the repo root: pytest.ini and .coveragerc moved there so
       # coverage measures deploy.py, helpers/ and upgrades/ too, not just
