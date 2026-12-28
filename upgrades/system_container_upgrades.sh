@@ -80,6 +80,22 @@ VISIONTOOLS_UPTD="$(plan_version visiontools "$VISIONTOOLS_UPTD_ARG")"
 # environ mapped to a tag that is actually published.
 VERNEMQ_UPTD="$(plan_version vernemq "$(vernemq_tag "$ENVIRON")")"
 
+# Model sync writes to the host directory and only restarts these, so one
+# created before the bind mount never sees a new model. No version bump would
+# replace it, so recreate it on the image it already runs.
+REF_PREDICTION=''
+REF_PREDICTLITE=''
+if [ "$PREDICT_UPTD" = 'True' ] && missing_mount localprediction /models; then
+    REF_PREDICTION="$(docker inspect -f '{{.Image}}' localprediction)"
+    PREDICT_UPTD="$(docker inspect -f '{{.Config.Image}}' localprediction)"
+    PREDICT_UPTD="${PREDICT_UPTD##*:}"
+fi
+if [ "$PREDLITE_UPTD" = 'True' ] && missing_mount predictlite /data/lite_models; then
+    REF_PREDICTLITE="$(docker inspect -f '{{.Image}}' predictlite)"
+    PREDLITE_UPTD="$(docker inspect -f '{{.Config.Image}}' predictlite)"
+    PREDLITE_UPTD="${PREDLITE_UPTD##*:}"
+fi
+
 # Counted after resolution, not from $@: with a plan the versions do not come
 # from the argument list at all, and a step count taken from argv would leave
 # the progress bar reporting against the wrong total.
@@ -261,7 +277,8 @@ fi
 if [ "$PREDICT_UPTD" != 'True' ]; then
     python3 "$r_path" -i "$uuid" -t 'updating inference server' -c "$cur_step"
 
-    REF_PREDICTION="$(plan_ref prediction "fvonprem/$SYSTEM_ARCH-prediction:$PREDICT_UPTD")"
+    [ -n "$REF_PREDICTION" ] || \
+        REF_PREDICTION="$(plan_ref prediction "fvonprem/$SYSTEM_ARCH-prediction:$PREDICT_UPTD")"
     if safe_pull "$REF_PREDICTION" && \
        retire_container localprediction; then
 
@@ -293,7 +310,8 @@ fi
 if [ "$PREDLITE_UPTD" != 'True' ]; then
     python3 "$r_path" -i "$uuid" -t 'updating inference lite server' -c "$cur_step"
 
-    REF_PREDICTLITE="$(plan_ref predictlite "fvonprem/$SYSTEM_ARCH-predictlite:$PREDLITE_UPTD")"
+    [ -n "$REF_PREDICTLITE" ] || \
+        REF_PREDICTLITE="$(plan_ref predictlite "fvonprem/$SYSTEM_ARCH-predictlite:$PREDLITE_UPTD")"
     if safe_pull "$REF_PREDICTLITE" && \
        retire_container predictlite; then
 

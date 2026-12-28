@@ -2108,6 +2108,58 @@ class TestContainerUpgradeDispatch:
         assert all(':cloud' not in p for p in vernemq), vernemq
         assert any('vernemq:dev' in p for p in vernemq), vernemq
 
+    def _docker_with_mounts(self, sh, mounts):
+        """`mounts` maps a container to its mount destinations; absent = none."""
+        cases = ''.join("              *'%s') echo '%s' ;;\n" % (name, ' '.join(dests))
+                        for name, dests in mounts.items())
+        _write_stub(sh.stubs, 'docker', """
+            echo "$*" >> %(tmp)s/docker.log
+            case "$1" in
+              pull) echo "PULLED $2" >> %(tmp)s/pulls.log ;;
+              image) exit 0 ;;
+              inspect)
+                case "$3" in
+                  *Mounts*)
+                    case "$4" in
+%(cases)s              *) echo '' ;;
+                    esac ;;
+                  *Config.Image*) echo "fvonprem/x86-$4:0.51" ;;
+                  *) echo "sha256:$(printf '%%064d' 7)" ;;
+                esac ;;
+              ps) printf '%%s\\n' capdev captureui localprediction predictlite \\
+                      vision nodecreator visiontools vernemq ;;
+            esac
+            exit 0
+            """ % {'tmp': sh.tmp, 'cases': cases})
+        return sh.tmp / 'docker.log'
+
+    def _runs(self, log):
+        return [l for l in log.read_text().splitlines() if l.startswith('run ')]
+
+    def test_a_container_without_its_models_mount_is_recreated_on_its_own_image(self, runner, sh):
+        """A sync only restarts localprediction, so without the mount it never sees a new model."""
+        log = self._docker_with_mounts(sh, {'predictlite': ['/data/lite_models']})
+        result, pulls = runner(self.ALL_CURRENT)
+        runs = self._runs(log)
+        prediction = [r for r in runs if '--name localprediction' in r]
+        assert len(prediction) == 1, runs
+        assert '-v /models:/models' in prediction[0]
+        assert prediction[0].endswith('sha256:' + '0' * 63 + '7')
+        assert not [r for r in runs if '--name predictlite' in r], runs
+        assert not [p for p in pulls if 'prediction' in p], pulls
+
+    def test_a_mounted_container_is_left_alone(self, runner, sh):
+        log = self._docker_with_mounts(sh, {'localprediction': ['/models'],
+                                            'predictlite': ['/data/lite_models']})
+        runner(self.ALL_CURRENT)
+        assert not [r for r in self._runs(log) if 'prediction' in r or 'predictlite' in r]
+
+    def test_predictlite_without_its_mount_is_recreated(self, runner, sh):
+        log = self._docker_with_mounts(sh, {'localprediction': ['/models']})
+        runner(self.ALL_CURRENT)
+        lite = [r for r in self._runs(log) if '--name predictlite' in r]
+        assert len(lite) == 1 and '/lite_models:/data/lite_models' in lite[0], lite
+
     def test_an_empty_version_is_not_a_syntax_error(self, runner):
         """Reachable when the version service returns 200 with an empty body."""
         result, pulls = runner([''] + ['True'] * 6)

@@ -229,6 +229,17 @@ ensure_bridge_tls() {
 # renamed out of the way rather than deleted, so it is intact for the whole
 # window and a rollback is a rename instead of a re-pull over a factory network.
 
+# missing_mount <name> <destination>
+# True only when the container exists and has nothing mounted at <destination>.
+missing_mount() {
+    local mounts
+    mounts="$(docker inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' "$1" 2>/dev/null)" || return 1
+    case " $mounts " in
+        *" $2 "*) return 1 ;;
+    esac
+    return 0
+}
+
 # retire_container <name>
 # Moves the running container aside. Returns 1 when it cannot be moved safely,
 # and the caller must then leave it alone rather than proceed.
