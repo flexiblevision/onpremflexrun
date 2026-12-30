@@ -10,7 +10,7 @@
     },
     "x86": {
       "backend": "1.1039",
-      "frontend": "1.1049",
+      "frontend": "1.1050",
       "nodecreator": "0.51",
       "prediction": "0.51",
       "predictlite": "1.999",
